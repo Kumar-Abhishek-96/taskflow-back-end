@@ -1,5 +1,7 @@
 package taskflow_backend.service.impl;
 
+import org.springframework.cache.annotation.Cacheable;
+import org.springframework.cache.annotation.CacheEvict;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.*;
 import org.springframework.security.core.Authentication;
@@ -14,6 +16,8 @@ import taskflow_backend.entity.Task;
 import taskflow_backend.entity.User;
 import taskflow_backend.enums.TaskStatus;
 import taskflow_backend.exception.ResourceNotFoundException;
+import taskflow_backend.kafka.KafkaProducerService;
+import taskflow_backend.kafka.TaskCreatedEvent;
 import taskflow_backend.mapper.TaskMapper;
 import taskflow_backend.repository.AuditLogRepository;
 import taskflow_backend.repository.TaskRepository;
@@ -30,6 +34,10 @@ public class TaskServiceImpl implements TaskService {
     private final TaskMapper taskMapper;
     private final UserRepository userRepository;
     private final AuditLogRepository auditLogRepository;
+    private final KafkaProducerService kafkaProducerService;
+
+
+
 
     @Override
     @Transactional
@@ -58,6 +66,15 @@ public class TaskServiceImpl implements TaskService {
                 .build();
 
         Task savedTask = taskRepository.save(task);
+
+        kafkaProducerService
+                .publishTaskCreatedEvent(
+                        "Task Created : "
+                                + savedTask.getId()
+                                + " - "
+                                + savedTask.getTitle()
+                );
+
         AuditLog log =
                 AuditLog.builder()
                         .action("TASK_CREATED")
@@ -79,7 +96,15 @@ public class TaskServiceImpl implements TaskService {
     }
 
     @Override
+    @Cacheable(
+            value = "tasks",
+            key = "#id" // task 1
+    )
     public TaskResponseDto getTaskById(Long id) {
+
+        System.out.println(
+                "Fetching from Database..."
+        );
 
         Task task = taskRepository.findById(id)
                 .orElseThrow(() ->
@@ -90,6 +115,10 @@ public class TaskServiceImpl implements TaskService {
     }
 
     @Override
+    @CacheEvict(
+            value = "tasks",
+            key = "#id"
+    )
     public TaskResponseDto updateTask(
             Long id,
             TaskRequestDto dto) {
@@ -111,6 +140,10 @@ public class TaskServiceImpl implements TaskService {
     }
 
     @Override
+    @CacheEvict(
+            value = "tasks",
+            key = "#id"
+    )
     public void deleteTask(Long id) {
 
         Task task = taskRepository.findById(id)
@@ -148,6 +181,7 @@ public class TaskServiceImpl implements TaskService {
 
         Pageable pageable =
                 PageRequest.of(page, size);
+
 
         Page<Task> taskPage =
                 taskRepository.findByTitleContainingIgnoreCase(
